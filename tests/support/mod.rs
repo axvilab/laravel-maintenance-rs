@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, unused_macros, unused_imports)]
 
 use laravel::config::database::ConnectionConfig;
 use laravel::testing::prelude::*;

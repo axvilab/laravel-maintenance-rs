@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use laravel::config::Section;
 use laravel::cookie::Cookie;
 use laravel::crypt;
@@ -28,18 +31,28 @@ const COOKIE_PURPOSE: &str = "laravel-maintenance-bypass";
 /// The service provider adds it to the global middleware, so it runs before routing and
 /// before the `web` group starts the session: the 503 page doesn't need one. The `web` group's
 /// `EncryptCookies` never sees the bypass cookie, so the middleware encrypts it itself.
+///
+/// It fails open: when it can't read the maintenance state, such as before the package's
+/// migrations ran or while the database is down, it lets requests through and logs a warning,
+/// rather than failing every request of the site. Once it knows the application is down, a check
+/// that fails, such as the IP whitelist, counts as no bypass, so the request gets the 503 page.
 #[middleware]
 pub async fn check_maintenance_mode(
     config: Section<MaintenanceConfig>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    let Some(downtime) = maintenance::downtime().await? else {
-        return Ok(next.run(request).await);
+    let downtime = match maintenance::downtime().await {
+        Ok(Some(downtime)) => downtime,
+        Ok(None) => return Ok(next.run(request).await),
+        Err(error) => {
+            warn_throttled("Can't read the maintenance state, so the request passes", &error);
+            return Ok(next.run(request).await);
+        }
     };
 
     if let Some(token) = bypass_url_token(&config, &request) {
-        return bypass(&config, &token).await;
+        return bypass(&config, &request, &downtime, &token).await;
     }
 
     if config.except.iter().any(|pattern| request.resembles(pattern)) {
@@ -47,24 +60,24 @@ pub async fn check_maintenance_mode(
     }
 
     let ip = request.ip();
-    if maintenance::is_ip_allowed(ip).await? {
-        granted(BypassKind::Ip, ip.to_string()).await?;
+    if or_no_bypass(maintenance::is_ip_allowed(ip).await) {
+        granted(BypassKind::Ip, ip.to_string()).await;
         return Ok(next.run(request).await);
     }
 
     if let Some(hash) = request
         .cookie(&config.cookie_name)
         .and_then(|value| cookie_token_hash(&value))
-        && let Some(name) = allowed_token(&hash).await?
+        && let Some(name) = allowed_token(&hash).await
     {
-        granted(BypassKind::Cookie, name).await?;
+        granted(BypassKind::Cookie, name).await;
         return Ok(next.run(request).await);
     }
 
     if let Some(token) = request.header(config.header_name.as_str())
-        && let Some(name) = allowed_token(&maintenance::hash_token(token)).await?
+        && let Some(name) = allowed_token(&maintenance::hash_token(token)).await
     {
-        granted(BypassKind::Header, name).await?;
+        granted(BypassKind::Header, name).await;
         return Ok(next.run(request).await);
     }
 
@@ -87,14 +100,26 @@ fn bypass_url_token(config: &MaintenanceConfig, request: &Request) -> Option<Str
     (!token.is_empty() && !token.contains('/')).then(|| token.to_owned())
 }
 
-/// Set the bypass cookie for a valid token and redirect home. An unknown token is a 404.
-async fn bypass(config: &MaintenanceConfig, token: &str) -> laravel::Result<Response> {
+/// Set the bypass cookie for a valid token and redirect home. An unknown token is a 404, and a
+/// token that can't be checked gets the 503 page.
+async fn bypass(
+    config: &MaintenanceConfig,
+    request: &Request,
+    downtime: &Downtime,
+    token: &str,
+) -> laravel::Result<Response> {
     let token_hash = maintenance::hash_token(token);
-    let Some(name) = allowed_token(&token_hash).await? else {
-        laravel::abort!(404);
+    let name = match maintenance::token_name(&token_hash).await {
+        Ok(Some(name)) => name,
+        Ok(None) => laravel::abort!(404),
+        Err(error) => {
+            warn_throttled("Can't check a maintenance bypass token", &error);
+            return unavailable(config, request, downtime);
+        }
     };
+    mark_used(&token_hash).await;
 
-    granted(BypassKind::Url, name).await?;
+    granted(BypassKind::Url, name).await;
 
     let value = crypt::encrypt(BypassCookie {
         purpose: COOKIE_PURPOSE.to_owned(),
@@ -116,18 +141,52 @@ fn cookie_token_hash(value: &str) -> Option<String> {
 }
 
 /// The name of the token with this hash, if it exists and hasn't expired. A valid token is
-/// marked as used.
-async fn allowed_token(hash: &str) -> laravel::Result<Option<String>> {
-    let Some(name) = maintenance::token_name(hash).await? else {
-        return Ok(None);
-    };
-
-    maintenance::mark_used(hash).await?;
-    Ok(Some(name))
+/// marked as used. A token that can't be checked counts as invalid.
+async fn allowed_token(hash: &str) -> Option<String> {
+    let name = or_no_bypass(maintenance::token_name(hash).await)?;
+    mark_used(hash).await;
+    Some(name)
 }
 
-async fn granted(kind: BypassKind, value: String) -> laravel::Result<()> {
-    MaintenanceBypassGranted { kind, value }.dispatch().await
+/// Record that a token was used. Failing to record it doesn't stop the request.
+async fn mark_used(hash: &str) {
+    if let Err(error) = maintenance::mark_used(hash).await {
+        warn_throttled("Can't record that a maintenance bypass token was used", &error);
+    }
+}
+
+/// Tell listeners a request passed. A failing listener doesn't stop the request.
+async fn granted(kind: BypassKind, value: String) {
+    if let Err(error) = (MaintenanceBypassGranted { kind, value }).dispatch().await {
+        warn_throttled("A MaintenanceBypassGranted listener failed", &error);
+    }
+}
+
+/// A bypass check's answer, where a check that fails counts as no bypass.
+fn or_no_bypass<T: Default>(result: laravel::Result<T>) -> T {
+    result.unwrap_or_else(|error| {
+        warn_throttled("Can't check a maintenance bypass", &error);
+        T::default()
+    })
+}
+
+/// Log a warning, at most once a minute per process, so a database outage doesn't flood the log.
+fn warn_throttled(message: &str, error: &laravel::Error) {
+    static LAST_WARNED: AtomicU64 = AtomicU64::new(0);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let last = LAST_WARNED.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 60 && last != 0 {
+        return;
+    }
+    if LAST_WARNED
+        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+    {
+        tracing::warn!(error = %error, "laravel-maintenance: {message}");
+    }
 }
 
 /// The 503 response: JSON for clients that want it, the maintenance page for the rest.

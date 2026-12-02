@@ -67,8 +67,9 @@ The provider adds the package's migrations, so create its three tables with:
 laravel migrate
 ```
 
-Run the migrations before you deploy the code that registers the provider: the middleware reads
-these tables on every request, so until they exist every request fails with a 500.
+Run the migrations when you deploy. If you forget, the site stays up: the middleware can't read
+the maintenance state, so it lets every request through and logs a warning (see
+[Failing open](#failing-open)).
 
 ## Usage
 
@@ -323,6 +324,17 @@ request, before routing and before the `web` group starts the session. For each 
 5. Lets through requests with a valid token in the bypass cookie.
 6. Lets through requests with a valid token in the bypass header.
 7. Answers everything else with a 503: JSON when the client wants JSON, the 503 page otherwise.
+
+### Failing open
+
+The middleware runs on every request of the site, so it doesn't let its own trouble take the
+site down. When it can't read the maintenance state, such as before its migrations ran or while
+the database is down, it lets the request through and logs a warning. It logs at most once a
+minute per process, so an outage doesn't flood the log.
+
+Once it knows the application is down, a bypass check that fails, such as reading the IP
+whitelist, counts as no bypass: the request gets the 503 page. A failing event listener or a
+failure to record a token's use doesn't stop a request that may pass.
 
 A token that lets a request through is marked as used, which `maintenance:token list` shows. With
 the cache on, that's written at most once a minute per token, so a busy client doesn't write to

@@ -281,6 +281,36 @@ async fn the_bypass_url_is_left_to_the_app_while_up(connection: ConnectionConfig
     Ok(())
 }
 
+async fn passes_through_without_its_tables(connection: ConnectionConfig) -> laravel::Result<()> {
+    let app = support::unmigrated_app(connection, &[]);
+    app.get("/").await.assert_ok().assert_see("home");
+    app.get("/maintenance/anything").await.assert_status(404);
+    Ok(())
+}
+
+/// Once the application is known to be down, a bypass check that fails means no bypass: the
+/// request gets the 503 page, not a 500 and not the site.
+async fn a_failing_bypass_check_answers_503(connection: ConnectionConfig) -> laravel::Result<()> {
+    let app = support::app(connection, &[]).await;
+    down(&app, DownOptions::default()).await?;
+    add_token(&app, "api", "header-secret").await?;
+    app.scope(async || {
+        let connection = laravel::db::default_connection()?;
+        connection.schema().drop("maintenance_ips").await?;
+        connection.schema().drop("maintenance_tokens").await?;
+        laravel_maintenance::flush_cache().await
+    })
+    .await?;
+
+    app.get("/").await.assert_status(503).assert_see("Under Maintenance");
+    app.get("/")
+        .header("x-maintenance-token", "header-secret")
+        .await
+        .assert_status(503);
+    app.get("/maintenance/header-secret").await.assert_status(503);
+    Ok(())
+}
+
 on_each_database! {
     passes_through_while_up => "maintenance_http_up",
     answers_503_while_down => "maintenance_http_down",
@@ -292,6 +322,8 @@ on_each_database! {
     the_cookie_holds_no_token => "maintenance_http_cookie",
     the_bypass_url_is_left_to_the_app_while_up => "maintenance_http_bypass_up",
     cached_entries_expire_on_time => "maintenance_http_cached_expiry",
+    passes_through_without_its_tables => "maintenance_http_no_tables",
+    a_failing_bypass_check_answers_503 => "maintenance_http_failing_check",
     the_bypass_url_sets_the_cookie => "maintenance_http_bypass",
     the_bypass_cookie_settings_apply => "maintenance_http_bypass_settings",
     the_bypass_url_can_be_turned_off => "maintenance_http_bypass_off",
