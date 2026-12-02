@@ -1,0 +1,43 @@
+[package]
+name = "laravel-maintenance"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Database-driven maintenance mode for Laravel Rust: IP whitelist, bypass tokens, scheduled end, 503 page."
+repository = "https://github.com/axvilab/laravel-maintenance-rs"
+documentation = "https://docs.rs/laravel-maintenance"
+readme = "README.md"
+keywords = ["laravel", "maintenance", "downtime", "middleware", "503"]
+categories = ["web-programming", "web-programming::http-server"]
+include = [
+    "src/**",
+    "database/migrations/**",
+    "resources/views/**",
+    "build.rs",
+    "Cargo.toml",
+    "README.md",
+    "LICENSE.md",
+    "CHANGELOG.md",
+]
+
+[features]
+## Enables Laravel's SQLite driver. Applications usually enable their driver on `laravel-rust`
+## themselves, so these features only matter when nothing else selects a driver.
+sqlite = ["laravel-rust/database-sqlite"]
+## Enables Laravel's PostgreSQL driver.
+postgres = ["laravel-rust/database-postgres"]
+## Enables Laravel's MySQL and MariaDB driver.
+mysql = ["laravel-rust/database-mysql"]
+
+[dependencies]
+laravel-rust = { version = "0.1.4", default-features = false, features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1.4", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[package.metadata.docs.rs]
+features = ["sqlite"]
