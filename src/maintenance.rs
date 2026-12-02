@@ -3,9 +3,10 @@ use std::time::Duration;
 
 use laravel::cache::{self, Repository};
 use laravel::model::{create, update};
-use laravel::time::{Dates, Timestamp};
+use laravel::time::{Dates, Timestamp, ToSpan};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::config::MaintenanceConfig;
 use crate::events::{MaintenanceModeDisabled, MaintenanceModeEnabled};
@@ -13,6 +14,7 @@ use crate::models::{MaintenanceIp, MaintenanceSetting, MaintenanceToken};
 
 const SETTING_KEY: &str = "maintenance:setting";
 const IPS_KEY: &str = "maintenance:ips";
+const TOKENS_KEY: &str = "maintenance:tokens";
 
 /// How to turn maintenance mode on, for [`enable`].
 #[derive(Debug, Clone)]
@@ -177,54 +179,83 @@ pub async fn remove_ip(ip: IpAddr) -> laravel::Result<bool> {
 ///
 /// Fails when the database or the cache store fails.
 pub async fn is_ip_allowed(ip: IpAddr) -> laravel::Result<bool> {
-    let ips = cached(IPS_KEY, || async {
-        MaintenanceIp::query()
-            .filter(MaintenanceIp::is_active())
-            .pluck(MaintenanceIp::ip)
-            .await
+    let ips: Vec<(String, Option<Timestamp>)> = cached(IPS_KEY, || async {
+        let ips = MaintenanceIp::query().filter(MaintenanceIp::is_active()).get().await?;
+        Ok(ips.into_iter().map(|row| (row.ip, row.expires_at)).collect())
     })
     .await?;
 
-    Ok(ips.contains(&ip.to_string()))
+    let ip = ip.to_string();
+    Ok(ips
+        .iter()
+        .any(|(allowed, expires_at)| *allowed == ip && is_unexpired(*expires_at)))
 }
 
-/// Add a named bypass token, or replace the value and expiry of the token with that name.
+/// Add a named bypass token, or replace the value and expiry of the token with that name. Only
+/// the token's SHA-256 hash is stored, so show the value to whoever needs it now: it can't be
+/// read back later.
 ///
 /// # Errors
 ///
-/// Fails when the database fails, or when another name already has this token.
+/// Fails when the database or the cache store fails, or when another name already has this
+/// token.
 pub async fn add_token(name: &str, token: &str, expires_at: Option<Timestamp>) -> laravel::Result<()> {
     MaintenanceToken::update_or_create(
         MaintenanceToken::name.eq(name),
-        create!(MaintenanceToken { token, expires_at, .. }),
+        create!(MaintenanceToken {
+            token_hash: hash_token(token),
+            expires_at,
+            ..
+        }),
     )
     .await?;
-    Ok(())
+    flush_cache().await
 }
 
 /// Revoke the bypass token with this name. Returns whether it existed.
 ///
 /// # Errors
 ///
-/// Fails when the database fails.
+/// Fails when the database or the cache store fails.
 pub async fn revoke_token(name: &str) -> laravel::Result<bool> {
     let deleted = MaintenanceToken::query()
         .filter(MaintenanceToken::name.eq(name))
         .delete()
         .await?;
-    Ok(deleted > 0)
+    if deleted == 0 {
+        return Ok(false);
+    }
+
+    flush_cache().await?;
+    Ok(true)
 }
 
-/// The token with this value, if it exists and hasn't expired.
+/// The token with this value, if it exists and hasn't expired. Reads the database without the
+/// cache.
 ///
 /// # Errors
 ///
 /// Fails when the database fails.
 pub async fn find_token(token: &str) -> laravel::Result<Option<MaintenanceToken>> {
     MaintenanceToken::query()
-        .filter(MaintenanceToken::token.eq(token) & MaintenanceToken::is_active())
+        .filter(MaintenanceToken::token_hash.eq(hash_token(token)) & MaintenanceToken::is_active())
         .first()
         .await
+}
+
+/// Whether a token exists and hasn't expired.
+///
+/// # Errors
+///
+/// Fails when the database or the cache store fails.
+pub async fn is_token_allowed(token: &str) -> laravel::Result<bool> {
+    Ok(token_name(&hash_token(token)).await?.is_some())
+}
+
+/// The SHA-256 hash of a token, in hex, as the `token_hash` column stores it.
+#[must_use]
+pub fn hash_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
 }
 
 /// Everything the package stores, read from the database without the cache.
@@ -262,15 +293,51 @@ pub async fn flush_cache() -> laravel::Result<()> {
     let store = store()?;
     store.forget(SETTING_KEY).await?;
     store.forget(IPS_KEY).await?;
+    store.forget(TOKENS_KEY).await?;
     Ok(())
 }
 
-/// Record that a token let a request through.
-pub(crate) async fn mark_used(mut token: MaintenanceToken) -> laravel::Result<()> {
-    update!(token {
+/// The name of the token with this hash, if it exists and hasn't expired.
+pub(crate) async fn token_name(hash: &str) -> laravel::Result<Option<String>> {
+    let tokens: Vec<(String, String, Option<Timestamp>)> = cached(TOKENS_KEY, || async {
+        let tokens = MaintenanceToken::query()
+            .filter(MaintenanceToken::is_active())
+            .get()
+            .await?;
+        Ok(tokens
+            .into_iter()
+            .map(|row| (row.token_hash, row.name, row.expires_at))
+            .collect())
+    })
+    .await?;
+
+    Ok(tokens
+        .into_iter()
+        .find(|(allowed, _, expires_at)| allowed == hash && is_unexpired(*expires_at))
+        .map(|(_, name, _)| name))
+}
+
+/// Record that the token with this hash let a request through. With the cache on, this writes
+/// at most once a minute per token, so a busy client doesn't write on every request.
+pub(crate) async fn mark_used(hash: &str) -> laravel::Result<()> {
+    if config().cache
+        && !store()?
+            .add(&format!("maintenance:used:{hash}"), true, 1.minute())
+            .await?
+    {
+        return Ok(());
+    }
+
+    let tokens = MaintenanceToken::query().filter(MaintenanceToken::token_hash.eq(hash));
+    update!(tokens {
         last_used_at: laravel::now()
     })
-    .await
+    .await?;
+    Ok(())
+}
+
+fn is_unexpired(expires_at: Option<Timestamp>) -> bool {
+    expires_at.is_none_or(|expires_at| expires_at.is_future())
 }
 
 async fn stored_downtime() -> laravel::Result<Option<Downtime>> {

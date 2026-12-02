@@ -30,8 +30,8 @@ use laravel::foundation::ServiceProvider;
 pub use crate::commands::{IpAction, TokenAction};
 pub use crate::config::MaintenanceConfig;
 pub use crate::maintenance::{
-    DownOptions, Downtime, Status, add_ip, add_token, disable, downtime, enable, find_token, flush_cache, is_down,
-    is_ip_allowed, remove_ip, revoke_token, status,
+    DownOptions, Downtime, Status, add_ip, add_token, disable, downtime, enable, find_token, flush_cache, hash_token,
+    is_down, is_ip_allowed, is_token_allowed, remove_ip, revoke_token, status,
 };
 pub use crate::middleware::check_maintenance_mode;
 

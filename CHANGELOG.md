@@ -4,6 +4,27 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-02
+
+### Changed
+
+- Bypass tokens are stored as SHA-256 hashes in a `token_hash` column. A new migration renames
+  the column and hashes the tokens 0.1.0 stored. `maintenance:token add` prints a new token's
+  value once; `list` and `maintenance:status` no longer show values.
+- The bypass cookie holds the token's hash, encrypted with the application's key, instead of the
+  token. Cookies set by 0.1.0 stop working: open the bypass URL again.
+- The bypass URL works only while the application is down; otherwise the request goes to the
+  application, so its own routes under the prefix keep working.
+- `MaintenanceBypassGranted::value` is the token's name for cookie, header, and URL bypasses, no
+  longer the token.
+
+### Added
+
+- `is_token_allowed` and `hash_token`.
+- Active tokens are cached like the IP whitelist, and expiry is checked on every request, also
+  for cached entries.
+- `last_used_at` is written at most once a minute per token while the cache is on.
+
 ## [0.1.0] - 2026-12-02
 
 First release: the features of the PHP package
@@ -29,4 +50,5 @@ First release: the features of the PHP package
 - Events: `MaintenanceModeEnabled`, `MaintenanceModeDisabled`, `MaintenanceBypassGranted`.
 - Tests on SQLite, PostgreSQL, and MySQL.
 
+[0.2.0]: https://github.com/axvilab/laravel-maintenance-rs/releases/tag/v0.2.0
 [0.1.0]: https://github.com/axvilab/laravel-maintenance-rs/releases/tag/v0.1.0

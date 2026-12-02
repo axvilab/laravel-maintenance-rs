@@ -30,7 +30,8 @@ async fn down_and_up(connection: ConnectionConfig) -> laravel::Result<()> {
         .assert_successful()
         .assert_output_contains("Deploying")
         .assert_output_contains("10.0.0.1")
-        .assert_output_contains("let-me-in");
+        .assert_output_contains("bypass")
+        .assert_output_missing("let-me-in");
 
     app.command("maintenance:up")
         .await
@@ -105,19 +106,28 @@ async fn manages_tokens(connection: ConnectionConfig) -> laravel::Result<()> {
         .await
         .assert_successful()
         .assert_output_contains("abc123");
-    app.command("maintenance:token add generated")
-        .await
+    let added = app.command("maintenance:token add generated").await;
+    added
         .assert_successful()
-        .assert_output_contains("Token value: ");
+        .assert_error_output_contains("can't be shown again");
+    let generated = added
+        .output()
+        .lines()
+        .find_map(|line| line.strip_prefix("Token value: "))
+        .expect("the value is printed")
+        .trim()
+        .to_owned();
+    assert_eq!(generated.len(), 36, "a UUID");
     app.command("maintenance:token list")
         .await
         .assert_successful()
         .assert_output_contains("dev")
-        .assert_output_contains("generated");
+        .assert_output_contains("generated")
+        .assert_output_missing("abc123")
+        .assert_output_missing(&generated);
     app.scope(async || {
-        let status = laravel_maintenance::status().await?;
-        let generated = status.tokens.iter().find(|token| token.name == "generated").unwrap();
-        assert_eq!(generated.token.len(), 36, "a UUID");
+        assert!(laravel_maintenance::is_token_allowed(&generated).await?);
+        assert!(laravel_maintenance::is_token_allowed("abc123").await?);
         Ok::<(), laravel::Error>(())
     })
     .await?;

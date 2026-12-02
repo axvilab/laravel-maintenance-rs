@@ -7,7 +7,14 @@ use laravel_maintenance::MaintenanceServiceProvider;
 /// A test application with the package, its tables migrated, and two pages: `/` and `/health`.
 /// `envs` sets environment variables, such as the package's settings.
 pub async fn app(connection: ConnectionConfig, envs: &[(&'static str, &'static str)]) -> Application {
-    let app = Application::configure()
+    let app = unmigrated_app(connection, envs);
+    app.command("migrate").await.assert_successful();
+    app
+}
+
+/// [`app`] before `migrate` runs.
+pub fn unmigrated_app(connection: ConnectionConfig, envs: &[(&'static str, &'static str)]) -> Application {
+    Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs(envs.iter().copied())
         .with_config(move |config, _| {
@@ -23,10 +30,7 @@ pub async fn app(connection: ConnectionConfig, envs: &[(&'static str, &'static s
                 route.get("/health", async || "ok");
             });
         })
-        .create();
-
-    app.command("migrate").await.assert_successful();
-    app
+        .create()
 }
 
 /// One test per scenario and database: SQLite in memory, and a fresh database named `$database`

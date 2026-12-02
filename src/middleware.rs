@@ -1,34 +1,46 @@
 use laravel::config::Section;
 use laravel::cookie::Cookie;
+use laravel::crypt;
 use laravel::http::{Method, Next, Request, Response, middleware};
 use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::MaintenanceConfig;
 use crate::events::{BypassKind, MaintenanceBypassGranted};
 use crate::maintenance::{self, Downtime};
 
+/// What the bypass cookie holds, encrypted with the application's key: the token's hash, never
+/// the token itself.
+#[derive(Serialize, Deserialize)]
+struct BypassCookie {
+    purpose: String,
+    token_hash: String,
+}
+
+const COOKIE_PURPOSE: &str = "laravel-maintenance-bypass";
+
 /// Answers `503 Service Unavailable` while the application is in maintenance mode, unless the
 /// request may pass: its path is in `except`, its IP is on the whitelist, or it carries a valid
-/// token in the bypass cookie or header. It also serves the bypass URL,
-/// `GET /{bypass_prefix}/{token}`, which sets the bypass cookie and redirects home.
+/// token in the bypass cookie or header. While the application is down, it also serves the
+/// bypass URL, `GET /{bypass_prefix}/{token}`, which sets the bypass cookie and redirects home.
 ///
 /// The service provider adds it to the global middleware, so it runs before routing and
-/// before the `web` group: the bypass cookie isn't encrypted, and the 503 page doesn't need a
-/// session.
+/// before the `web` group starts the session: the 503 page doesn't need one. The `web` group's
+/// `EncryptCookies` never sees the bypass cookie, so the middleware encrypts it itself.
 #[middleware]
 pub async fn check_maintenance_mode(
     config: Section<MaintenanceConfig>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    if let Some(token) = bypass_url_token(&config, &request) {
-        return bypass(&config, &token).await;
-    }
-
     let Some(downtime) = maintenance::downtime().await? else {
         return Ok(next.run(request).await);
     };
+
+    if let Some(token) = bypass_url_token(&config, &request) {
+        return bypass(&config, &token).await;
+    }
 
     if config.except.iter().any(|pattern| request.resembles(pattern)) {
         return Ok(next.run(request).await);
@@ -40,17 +52,19 @@ pub async fn check_maintenance_mode(
         return Ok(next.run(request).await);
     }
 
-    if let Some(value) = request.cookie(&config.cookie_name)
-        && token_is_valid(&value).await?
+    if let Some(hash) = request
+        .cookie(&config.cookie_name)
+        .and_then(|value| cookie_token_hash(&value))
+        && let Some(name) = allowed_token(&hash).await?
     {
-        granted(BypassKind::Cookie, value).await?;
+        granted(BypassKind::Cookie, name).await?;
         return Ok(next.run(request).await);
     }
 
-    if let Some(value) = request.header(config.header_name.as_str()).map(str::to_owned)
-        && token_is_valid(&value).await?
+    if let Some(token) = request.header(config.header_name.as_str())
+        && let Some(name) = allowed_token(&maintenance::hash_token(token)).await?
     {
-        granted(BypassKind::Header, value).await?;
+        granted(BypassKind::Header, name).await?;
         return Ok(next.run(request).await);
     }
 
@@ -75,13 +89,18 @@ fn bypass_url_token(config: &MaintenanceConfig, request: &Request) -> Option<Str
 
 /// Set the bypass cookie for a valid token and redirect home. An unknown token is a 404.
 async fn bypass(config: &MaintenanceConfig, token: &str) -> laravel::Result<Response> {
-    if !token_is_valid(token).await? {
+    let token_hash = maintenance::hash_token(token);
+    let Some(name) = allowed_token(&token_hash).await? else {
         laravel::abort!(404);
-    }
+    };
 
-    granted(BypassKind::Url, token.to_owned()).await?;
+    granted(BypassKind::Url, name).await?;
 
-    let cookie = Cookie::new(config.cookie_name.clone(), token)
+    let value = crypt::encrypt(BypassCookie {
+        purpose: COOKIE_PURPOSE.to_owned(),
+        token_hash,
+    })?;
+    let cookie = Cookie::new(config.cookie_name.clone(), value)
         .path("/")
         .max_age(*config.cookie_lifetime)
         .http_only(true)
@@ -90,14 +109,21 @@ async fn bypass(config: &MaintenanceConfig, token: &str) -> laravel::Result<Resp
     Ok(Redirect::to("/").with_cookie(cookie).into_response())
 }
 
-/// Whether a token exists and hasn't expired. A valid token is marked as used.
-async fn token_is_valid(value: &str) -> laravel::Result<bool> {
-    let Some(token) = maintenance::find_token(value).await? else {
-        return Ok(false);
+/// The token hash in a bypass cookie, or `None` when the cookie isn't one this package set.
+fn cookie_token_hash(value: &str) -> Option<String> {
+    let cookie: BypassCookie = crypt::decrypt(value).ok()?;
+    (cookie.purpose == COOKIE_PURPOSE).then_some(cookie.token_hash)
+}
+
+/// The name of the token with this hash, if it exists and hasn't expired. A valid token is
+/// marked as used.
+async fn allowed_token(hash: &str) -> laravel::Result<Option<String>> {
+    let Some(name) = maintenance::token_name(hash).await? else {
+        return Ok(None);
     };
 
-    maintenance::mark_used(token).await?;
-    Ok(true)
+    maintenance::mark_used(hash).await?;
+    Ok(Some(name))
 }
 
 async fn granted(kind: BypassKind, value: String) -> laravel::Result<()> {

@@ -28,12 +28,14 @@ error if they asked for JSON.
 
 - IP whitelist, each address with an optional label and expiry
 - Named bypass tokens: a cookie for browsers, a header for APIs, a secret URL that sets the cookie
+- Tokens are stored as SHA-256 hashes, and the cookie holds neither the token nor its hash in
+  the clear
 - Scheduled end: maintenance mode turns itself off at `--ends-at`
 - A 503 page with a countdown to the end, which you can replace with your own
 - JSON 503 for clients that want JSON
 - `Retry-After` and `Refresh` headers
 - Paths that are never blocked, such as health checks and webhooks
-- The state is cached, so a request doesn't query the database
+- The state, the IP whitelist, and the tokens are cached, so a request doesn't query the database
 - `maintenance:*` commands for the whole workflow
 - Events: `MaintenanceModeEnabled`, `MaintenanceModeDisabled`, `MaintenanceBypassGranted`
 - Tested on SQLite, PostgreSQL, and MySQL
@@ -42,7 +44,7 @@ error if they asked for JSON.
 
 ```toml
 [dependencies]
-laravel-maintenance = "0.1"
+laravel-maintenance = "0.2"
 ```
 
 The package uses the database driver your application enables on `laravel-rust`: SQLite,
@@ -64,6 +66,9 @@ The provider adds the package's migrations, so create its three tables with:
 ```shell
 laravel migrate
 ```
+
+Run the migrations before you deploy the code that registers the provider: the middleware reads
+these tables on every request, so until they exist every request fails with a 500.
 
 ## Usage
 
@@ -137,14 +142,22 @@ laravel maintenance:token list
 
 Adding a token under a name that exists replaces its value and expiry.
 
+Only a SHA-256 hash of each token is stored, so `add` prints the value once and nothing can show
+it again: copy it when you add it. `list` and `maintenance:status` show the names, expiry, and
+when each token was last used.
+
 IPs and tokens stay in the database after `maintenance:up`, ready for the next maintenance.
 
 ## Bypassing maintenance mode
 
-**The secret URL (browsers).** Open `https://your-app.com/maintenance/{token}`. The package checks
-the token, sets a bypass cookie for 12 hours, and redirects to `/`. An unknown token gets a 404.
-Change the prefix with `MAINTENANCE_BYPASS_PREFIX`, or turn the URL off with
-`MAINTENANCE_BYPASS_ROUTE=false`.
+**The secret URL (browsers).** While the application is down, open
+`https://your-app.com/maintenance/{token}`. The package checks the token, sets a bypass cookie for
+12 hours, and redirects to `/`. An unknown token gets a 404. While the application is up, the
+package leaves these URLs alone, so your own routes under `/maintenance/` keep working. Change the
+prefix with `MAINTENANCE_BYPASS_PREFIX`, or turn the URL off with `MAINTENANCE_BYPASS_ROUTE=false`.
+
+The cookie holds the token's hash, encrypted with your `APP_KEY`, so it never carries the token
+itself. Revoking the token ends every cookie made from it.
 
 **The header (APIs).** Send the token in a header:
 
@@ -263,6 +276,7 @@ laravel_maintenance::remove_ip(office).await?;
 
 // Tokens
 laravel_maintenance::add_token("deploy", "my-secret", None).await?;
+laravel_maintenance::is_token_allowed("my-secret").await?;
 laravel_maintenance::revoke_token("deploy").await?;
 
 // Everything the package stores
@@ -281,7 +295,7 @@ MaintenanceToken}`.
 | --- | --- |
 | `MaintenanceModeEnabled` | `message: Option<String>`, `ends_at: Option<Timestamp>` |
 | `MaintenanceModeDisabled` | none |
-| `MaintenanceBypassGranted` | `kind: BypassKind` (`Ip`, `Cookie`, `Header`, `Url`), `value: String` |
+| `MaintenanceBypassGranted` | `kind: BypassKind` (`Ip`, `Cookie`, `Header`, `Url`), `value: String`: the IP address, or the name of the token |
 
 `MaintenanceModeDisabled` is also dispatched when the end time passes and maintenance mode turns
 itself off.
@@ -302,15 +316,17 @@ pub async fn notify_the_team(event: Event<MaintenanceModeEnabled>) -> laravel::R
 The provider appends `check_maintenance_mode` to the global middleware, so it runs on every
 request, before routing and before the `web` group starts the session. For each request it:
 
-1. Serves the secret URL, `GET /maintenance/{token}`, if that's what was asked for.
-2. Lets the request through when the application is up.
+1. Lets the request through when the application is up.
+2. Serves the secret URL, `GET /maintenance/{token}`, if that's what was asked for.
 3. Lets through paths listed in `MAINTENANCE_EXCEPT`.
 4. Lets through whitelisted IP addresses.
 5. Lets through requests with a valid token in the bypass cookie.
 6. Lets through requests with a valid token in the bypass header.
 7. Answers everything else with a 503: JSON when the client wants JSON, the 503 page otherwise.
 
-A token that lets a request through is marked as used, which `maintenance:token list` shows.
+A token that lets a request through is marked as used, which `maintenance:token list` shows. With
+the cache on, that's written at most once a minute per token, so a busy client doesn't write to
+the database on every request.
 
 ## Testing
 

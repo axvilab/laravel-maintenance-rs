@@ -105,15 +105,50 @@ async fn lets_tokens_through_in_the_header(connection: ConnectionConfig) -> lara
         .await
         .assert_status(503);
 
-    let used = app
-        .scope(async || laravel_maintenance::find_token("header-secret").await)
-        .await?
-        .and_then(|token: MaintenanceToken| token.last_used_at);
-    assert!(used.is_some(), "the token is marked as used");
+    app.scope(async || laravel_maintenance::revoke_token("api").await)
+        .await?;
+    app.get("/")
+        .header("x-maintenance-token", "header-secret")
+        .await
+        .assert_status(503);
     Ok(())
 }
 
-async fn lets_tokens_through_in_the_cookie(connection: ConnectionConfig) -> laravel::Result<()> {
+async fn marks_tokens_used_once_a_minute(connection: ConnectionConfig) -> laravel::Result<()> {
+    let app = support::app(connection, &[]).await;
+    down(&app, DownOptions::default()).await?;
+    add_token(&app, "api", "header-secret").await?;
+    app.freeze_second();
+
+    let last_used = async || {
+        app.scope(async || laravel_maintenance::find_token("header-secret").await)
+            .await
+            .map(|token| token.and_then(|token: MaintenanceToken| token.last_used_at))
+    };
+    let request = async || {
+        app.get("/")
+            .header("x-maintenance-token", "header-secret")
+            .await
+            .assert_ok();
+    };
+
+    request().await;
+    let first = last_used().await?.expect("the token is marked as used");
+
+    app.travel(30.seconds());
+    request().await;
+    assert_eq!(last_used().await?, Some(first), "not written again within a minute");
+
+    app.travel(31.seconds());
+    request().await;
+    assert!(
+        last_used().await?.expect("still used") > first,
+        "written again after a minute"
+    );
+    Ok(())
+}
+
+async fn the_cookie_holds_no_token(connection: ConnectionConfig) -> laravel::Result<()> {
     let app = support::app(connection, &[]).await;
     down(&app, DownOptions::default()).await?;
     add_token(&app, "dev", "cookie-secret").await?;
@@ -121,11 +156,20 @@ async fn lets_tokens_through_in_the_cookie(connection: ConnectionConfig) -> lara
     app.get("/")
         .cookie("laravel_maintenance", "cookie-secret")
         .await
-        .assert_ok();
-    app.get("/")
-        .cookie("laravel_maintenance", "wrong")
-        .await
         .assert_status(503);
+
+    let bypass = app.get("/maintenance/cookie-secret").await;
+    let set_cookie = bypass.header("set-cookie").expect("a cookie is set").to_owned();
+    assert!(!set_cookie.contains("cookie-secret"), "{set_cookie}");
+    assert!(
+        !set_cookie.contains(&laravel_maintenance::hash_token("cookie-secret")),
+        "the hash is encrypted too: {set_cookie}"
+    );
+    app.get("/").with_cookies_from(&bypass).await.assert_ok();
+
+    app.scope(async || laravel_maintenance::revoke_token("dev").await)
+        .await?;
+    app.get("/").with_cookies_from(&bypass).await.assert_status(503);
     Ok(())
 }
 
@@ -137,7 +181,7 @@ async fn the_bypass_url_sets_the_cookie(connection: ConnectionConfig) -> laravel
     let bypass = app.get("/maintenance/url-secret").await;
     bypass
         .assert_redirect_to("/")
-        .assert_cookie("laravel_maintenance", "url-secret");
+        .assert_cookie_present("laravel_maintenance");
     let set_cookie = bypass.header("set-cookie").expect("a cookie is set").to_owned();
     assert!(set_cookie.contains("SameSite=Lax"), "{set_cookie}");
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
@@ -163,7 +207,7 @@ async fn the_bypass_cookie_settings_apply(connection: ConnectionConfig) -> larav
     add_token(&app, "dev", "url-secret").await?;
 
     let bypass = app.get("/let-me-in/url-secret").await;
-    bypass.assert_cookie("skip_maintenance", "url-secret");
+    bypass.assert_cookie_present("skip_maintenance");
     let set_cookie = bypass.header("set-cookie").expect("a cookie is set").to_owned();
     assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
 
@@ -199,6 +243,17 @@ async fn works_without_the_cache(connection: ConnectionConfig) -> laravel::Resul
     Ok(())
 }
 
+async fn the_bypass_url_is_left_to_the_app_while_up(connection: ConnectionConfig) -> laravel::Result<()> {
+    let app = support::app(connection, &[]).await;
+    add_token(&app, "dev", "url-secret").await?;
+
+    app.get("/maintenance/url-secret")
+        .await
+        .assert_status(404)
+        .assert_cookie_missing("laravel_maintenance");
+    Ok(())
+}
+
 on_each_database! {
     passes_through_while_up => "maintenance_http_up",
     answers_503_while_down => "maintenance_http_down",
@@ -206,7 +261,9 @@ on_each_database! {
     shows_the_countdown_until_the_end => "maintenance_http_countdown",
     lets_whitelisted_ips_through => "maintenance_http_ip",
     lets_tokens_through_in_the_header => "maintenance_http_header",
-    lets_tokens_through_in_the_cookie => "maintenance_http_cookie",
+    marks_tokens_used_once_a_minute => "maintenance_http_used",
+    the_cookie_holds_no_token => "maintenance_http_cookie",
+    the_bypass_url_is_left_to_the_app_while_up => "maintenance_http_bypass_up",
     the_bypass_url_sets_the_cookie => "maintenance_http_bypass",
     the_bypass_cookie_settings_apply => "maintenance_http_bypass_settings",
     the_bypass_url_can_be_turned_off => "maintenance_http_bypass_off",

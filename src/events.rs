@@ -23,7 +23,7 @@ pub struct MaintenanceModeDisabled;
 pub struct MaintenanceBypassGranted {
     /// What let the request through.
     pub kind: BypassKind,
-    /// The IP address or the token that matched.
+    /// The IP address, or the name of the token that matched.
     pub value: String,
 }
 

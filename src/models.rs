@@ -48,7 +48,8 @@ impl MaintenanceIp {
 pub struct MaintenanceToken {
     pub id: i64,
     pub name: String,
-    pub token: String,
+    /// The token's SHA-256 hash, in hex. See [`crate::hash_token`].
+    pub token_hash: String,
     pub expires_at: Option<Timestamp>,
     pub last_used_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,

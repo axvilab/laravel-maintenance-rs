@@ -214,6 +214,7 @@ pub async fn token(
         maintenance::add_token(&name, &token, expires_at).await?;
         console.success(format!("Token `{name}` added."));
         console.line(format!("Token value: {token}"));
+        console.warn("Only its hash is stored: copy the value now, it can't be shown again.");
     } else if maintenance::revoke_token(&name).await? {
         console.success(format!("Token `{name}` revoked."));
     } else {
@@ -238,11 +239,10 @@ fn ip_table(console: &mut Console, ips: &[crate::models::MaintenanceIp]) {
 
 fn token_table(console: &mut Console, tokens: &[crate::models::MaintenanceToken]) {
     console.table(
-        ["Name", "Token", "Expires at", "Last used"],
+        ["Name", "Expires at", "Last used"],
         tokens.iter().map(|token| {
             [
                 token.name.clone(),
-                token.token.clone(),
                 or_dash(token.expires_at.map(format_time)),
                 or_dash(token.last_used_at.map(format_time)),
             ]
