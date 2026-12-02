@@ -2,6 +2,7 @@ mod support;
 
 use laravel::config::database::ConnectionConfig;
 use laravel::testing::prelude::*;
+use laravel::time::Dates;
 use laravel_maintenance::DownOptions;
 use laravel_maintenance::models::MaintenanceToken;
 
@@ -243,6 +244,32 @@ async fn works_without_the_cache(connection: ConnectionConfig) -> laravel::Resul
     Ok(())
 }
 
+/// The cache outlives the expiry here, so the second request reads cached entries.
+async fn cached_entries_expire_on_time(connection: ConnectionConfig) -> laravel::Result<()> {
+    let app = support::app(connection, &[("MAINTENANCE_CACHE_TTL", "3600")]).await;
+    down(&app, DownOptions::default()).await?;
+    app.scope(async || {
+        let expires_at = laravel::now().plus(30.minutes()).timestamp();
+        laravel_maintenance::add_ip([203, 0, 113, 7].into(), None, Some(expires_at)).await?;
+        laravel_maintenance::add_token("temp", "short-lived", Some(expires_at)).await
+    })
+    .await?;
+
+    app.get("/").with_ip([203, 0, 113, 7]).await.assert_ok();
+    app.get("/")
+        .header("x-maintenance-token", "short-lived")
+        .await
+        .assert_ok();
+
+    app.travel(31.minutes());
+    app.get("/").with_ip([203, 0, 113, 7]).await.assert_status(503);
+    app.get("/")
+        .header("x-maintenance-token", "short-lived")
+        .await
+        .assert_status(503);
+    Ok(())
+}
+
 async fn the_bypass_url_is_left_to_the_app_while_up(connection: ConnectionConfig) -> laravel::Result<()> {
     let app = support::app(connection, &[]).await;
     add_token(&app, "dev", "url-secret").await?;
@@ -264,6 +291,7 @@ on_each_database! {
     marks_tokens_used_once_a_minute => "maintenance_http_used",
     the_cookie_holds_no_token => "maintenance_http_cookie",
     the_bypass_url_is_left_to_the_app_while_up => "maintenance_http_bypass_up",
+    cached_entries_expire_on_time => "maintenance_http_cached_expiry",
     the_bypass_url_sets_the_cookie => "maintenance_http_bypass",
     the_bypass_cookie_settings_apply => "maintenance_http_bypass_settings",
     the_bypass_url_can_be_turned_off => "maintenance_http_bypass_off",
