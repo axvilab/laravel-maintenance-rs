@@ -1,6 +1,6 @@
 [package]
 name = "laravel-maintenance"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -32,7 +32,7 @@ postgres = ["laravel-rust/database-postgres"]
 mysql = ["laravel-rust/database-mysql"]
 
 [dependencies]
-laravel-rust = { version = "0.1.4", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["database"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -40,7 +40,7 @@ hex = "0.4"
 tracing = "0.1"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1.4", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["database", "database-sqlite", "minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing-subscriber = "0.3"
 

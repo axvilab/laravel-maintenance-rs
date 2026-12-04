@@ -39,6 +39,8 @@ pub use crate::middleware::check_maintenance_mode;
 /// [`check_maintenance_mode`] middleware.
 pub struct MaintenanceServiceProvider;
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 impl ServiceProvider for MaintenanceServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
@@ -46,7 +48,7 @@ impl ServiceProvider for MaintenanceServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.discover(env!("CARGO_CRATE_NAME"));
-        app.migrations().add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
         app.views().namespace("maintenance", laravel::embed!("resources/views"));
         app.middleware().append(check_maintenance_mode);
     }

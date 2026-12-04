@@ -44,7 +44,7 @@ error if they asked for JSON.
 
 ```toml
 [dependencies]
-laravel-maintenance = "0.2"
+laravel-maintenance = "0.3"
 ```
 
 The package uses the database driver your application enables on `laravel-rust`: SQLite,
