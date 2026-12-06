@@ -358,6 +358,10 @@ docker run --rm --network host -v "$PWD":/app -w /app \
     rust:1.99 cargo test --features postgres,mysql
 ```
 
+## Support
+
+If laravel-maintenance saves you time, you can support its development by getting one of my books. They're about Rust and Laravel Rust, written for Laravel developers: [axvi.dev/books](https://axvi.dev/books).
+
 ## License
 
 Licensed under either of
