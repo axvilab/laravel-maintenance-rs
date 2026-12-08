@@ -4,6 +4,12 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-09
+
+### Changed
+
+- Requires Laravel Rust 0.3. Applications on 0.2 stay on laravel-maintenance 0.3.
+
 ## [0.3.0] - 2026-12-04
 
 ### Changed
