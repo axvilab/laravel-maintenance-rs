@@ -14,7 +14,9 @@
 //!
 //! Then `laravel maintenance:down --secret=let-me-in` takes the application down for everyone
 //! except the clients that open `/maintenance/let-me-in`. The state lives in the database, so
-//! every server sees it. See the README for the commands, the bypass methods and the settings.
+//! every server sees it. The
+//! [documentation](https://github.com/axvilab/laravel-maintenance-rs/blob/main/docs/index.md) has
+//! the commands, the ways in and the settings.
 
 mod commands;
 mod config;
