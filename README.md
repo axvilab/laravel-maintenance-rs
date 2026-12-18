@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/axvilab/laravel-maintenance-rs/main/assets/logo.png" alt="laravel-maintenance" width="128">
+</p>
+
 # laravel-maintenance
 
 [![Crates.io](https://img.shields.io/crates/v/laravel-maintenance.svg)](https://crates.io/crates/laravel-maintenance)
