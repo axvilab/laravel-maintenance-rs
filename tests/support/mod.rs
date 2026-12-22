@@ -1,8 +1,19 @@
 #![allow(dead_code, unused_macros, unused_imports)]
 
 use laravel::config::database::ConnectionConfig;
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
 use laravel::testing::prelude::*;
 use laravel_maintenance::MaintenanceServiceProvider;
+
+/// The application's own Spanish, which `APP_LOCALE=es` chooses.
+struct Spanish;
+
+impl ServiceProvider for Spanish {
+    fn register(&self, app: &mut Registrar) {
+        app.translations(laravel::embed!("tests/lang"));
+    }
+}
 
 /// A test application with the package, its tables migrated, and two pages: `/` and `/health`.
 /// `envs` sets environment variables, such as the package's settings.
@@ -22,6 +33,7 @@ pub fn unmigrated_app(connection: ConnectionConfig, envs: &[(&'static str, &'sta
             config.database.add_connection("app", connection);
         })
         .with_providers(|providers| {
+            providers.add(Spanish);
             providers.add(MaintenanceServiceProvider);
         })
         .with_routing(|routing, _| {

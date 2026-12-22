@@ -17,6 +17,7 @@ Copy [`resources/views/503.html`](https://github.com/axvilab/laravel-maintenance
 
 | Variable | What it is |
 |---|---|
+| `locale` | the current language, such as `en` or `pt-BR` |
 | `app_name` | the application's name |
 | `message` | your message, if there is one |
 | `ends_at` | when maintenance ends, in UTC, if it does by itself |
@@ -25,6 +26,30 @@ Copy [`resources/views/503.html`](https://github.com/axvilab/laravel-maintenance
 Or name any view of yours with `MAINTENANCE_VIEW`.
 
 The page needs the `minijinja` feature of `laravel-rust`, which applications have by default.
+
+## In other languages
+
+The page's own texts are translated by your application's
+[`lang` files](https://github.com/laravel/rust-framework/blob/0.x/docs/localization.md). The package brings English only. Copy
+these into, say, `lang/es.json` and fill them in; an empty one stays English:
+
+```json
+{
+    ":app — Maintenance": "",
+    "Under Maintenance": "",
+    "We are performing scheduled maintenance. We'll be back shortly!": "",
+    "Maintenance in progress": "",
+    "Back online in": "",
+    "Hours": "",
+    "Minutes": "",
+    "Seconds": "",
+    "Please try again later": "",
+    "Retry in :time": ""
+}
+```
+
+The page answers before the request reaches your routes, so it is in `APP_LOCALE`, unless a global
+middleware that runs earlier chose another language. Your own message is shown as you wrote it.
 
 ## JSON
 

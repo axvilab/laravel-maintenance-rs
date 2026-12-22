@@ -6,6 +6,11 @@ All notable changes to this package are documented here. The format follows
 
 ## [0.6.0] - 2026-12-22
 
+### Added
+
+- The maintenance page is translated by the application's `lang` files, with the English texts as the keys, and says its
+  language in `<html lang>`.
+
 ### Changed
 
 - Laravel Rust 0.5 is required.
