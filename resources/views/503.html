@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ locale|default("en") }}">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <title>{{ app_name }} — Maintenance</title>
+    <title>{{ __(":app — Maintenance", app=app_name) }}</title>
     <style>
         *,
         *::before,
@@ -301,33 +301,33 @@
         <div class="card">
             <div class="icon-wrap">🔧</div>
 
-            <h1>Under Maintenance</h1>
+            <h1>{{ __("Under Maintenance") }}</h1>
 
             <p class="subtitle">
-                {{ message or "We are performing scheduled maintenance. We'll be back shortly!" }}
+                {{ message or __("We are performing scheduled maintenance. We'll be back shortly!") }}
             </p>
 
             <div class="status-pill">
                 <div class="status-dot"></div>
-                Maintenance in progress
+                {{ __("Maintenance in progress") }}
             </div>
 
             {% if ends_at %}
                 <div class="divider"></div>
                 <div class="countdown-wrap">
-                    <div class="countdown-label">Back online in</div>
+                    <div class="countdown-label">{{ __("Back online in") }}</div>
                     <div class="countdown" id="countdown">
                         <div class="countdown-block">
                             <div class="countdown-num" id="cd-h">--</div>
-                            <div class="countdown-unit">Hours</div>
+                            <div class="countdown-unit">{{ __("Hours") }}</div>
                         </div>
                         <div class="countdown-block">
                             <div class="countdown-num" id="cd-m">--</div>
-                            <div class="countdown-unit">Minutes</div>
+                            <div class="countdown-unit">{{ __("Minutes") }}</div>
                         </div>
                         <div class="countdown-block">
                             <div class="countdown-num" id="cd-s">--</div>
-                            <div class="countdown-unit">Seconds</div>
+                            <div class="countdown-unit">{{ __("Seconds") }}</div>
                         </div>
                     </div>
                 </div>
@@ -354,9 +354,9 @@
             <div class="divider"></div>
 
             <div class="footer">
-                {{ app_name }} &bull; Please try again later
+                {{ app_name }} &bull; {{ __("Please try again later") }}
                 {% if retry_after %}
-                    &bull; Retry in {{ retry_after }}s
+                    &bull; {{ __("Retry in :time", time=retry_after ~ "s") }}
                 {% endif %}
             </div>
         </div>

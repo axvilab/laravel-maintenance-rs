@@ -25,6 +25,7 @@ laravel maintenance:up
 - Tokens kept as hashes, with names and expiry
 - An end time, with a countdown on the page
 - A page you can replace, and JSON for clients that ask for it
+- The page in your application's language, from its `lang` files
 - Paths that stay open, such as health checks and webhooks
 - If the package can't read its state, requests pass and the log says why
 - SQLite, PostgreSQL, MySQL and MariaDB

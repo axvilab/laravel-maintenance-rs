@@ -5,6 +5,7 @@ use laravel::config::Section;
 use laravel::cookie::Cookie;
 use laravel::crypt;
 use laravel::http::{Method, Next, Request, Response, middleware};
+use laravel::lang;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -198,6 +199,7 @@ fn unavailable(config: &MaintenanceConfig, request: &Request, downtime: &Downtim
         let html = view(
             &config.view,
             data! {
+                locale => lang::locale().replace('_', "-"),
                 app_name => laravel::config().app.name.clone(),
                 message => downtime.message.clone(),
                 retry_after => downtime.retry_after,
