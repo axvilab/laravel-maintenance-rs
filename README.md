@@ -34,7 +34,7 @@ laravel maintenance:up
 
 ```toml
 [dependencies]
-laravel-maintenance = "0.6"
+laravel-maintenance = "0.7"
 ```
 
 Register it in `src/app.rs`:
